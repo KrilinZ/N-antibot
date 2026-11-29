@@ -40,6 +40,7 @@ exclude = ["/.well-known/*", "/api/*"]
 [stealth]
 presets = ["chrome-http1-without-fetch-metadata", "chrome-without-fetch-metadata", "residential-proxy-zh"]
 future_chrome = true
+client_hints = true
 referers = []
 ```
 
@@ -62,6 +63,7 @@ sudo caddy reload --config /etc/caddy/Caddyfile
 | `chrome-language-not-from-chrome` | Chrome 90 or later, HTTPS, no `Sec-Ch-Ua` and an `Accept-Language` Chrome never writes (such as Firefox's `en-US,en;q=0.5`). |
 | `languages = ["zh-CN,zh;q=0.9,en;q=0.8"]` | Chrome, HTTPS, no `Sec-Fetch-Mode` and an `Accept-Language` equal to one of these values, over any protocol. `residential-proxy-zh` widened to the languages you choose. |
 | `block_languages = ["zh"]` | Any browser whose first language is one of these (`zh` covers `zh`, `zh-CN`, `zh-TW`...). **It also cuts people** who browse in that language: see [Languages](#languages). |
+| `client_hints = true` | Chrome or Edge over HTTPS whose `Sec-Ch-Ua` is not the one that version writes. Chrome adds a made-up brand ("GREASE") computed from its version: 154 always writes `"Not A(Brand";v="99"` and 158 `"Not.A/Brand";v="24"`. A bot that copies one version's `Sec-Ch-Ua` and pastes it under another gets it wrong. Checks the versions from `client_hints_window` (40 by default) behind stable up to Canary + 1; outside that range it does not cut. See [Client hints](#client-hints). |
 | `future_chrome = true` | Chrome newer than today's Canary + `future_margin` (2 by default). The version is read from Google's official API (`versionhistory.googleapis.com`) when generating; if it does not answer, nothing is written. |
 | `referers = ["spam.example"]` | The `Referer` contains that domain, also inside `google.com/url?q=http://spam.example/` or encoded (`%2F%2Fspam.example`). |
 
@@ -101,6 +103,25 @@ presets = ["chrome-language-not-from-chrome"]
 languages = ["zh-CN,zh;q=0.9,en;q=0.8"]
 # block_languages = ["zh"]   # only if you do not sell in Chinese: it also cuts people
 ```
+
+## Client hints
+
+`client_hints = true` cuts the bot that sends a complete, well-formed `Sec-Ch-Ua`, but from another version. Every
+Chrome since 105 adds a fake brand to `Sec-Ch-Ua` whose text comes from the version (Chromium's `user_agent_utils.cc`):
+two characters out of `" (:-./);=?_"` and a number out of `8`, `99` or `24`, picked with the version. Edge, Brave,
+Samsung Internet and Android WebView use the same code, so it always adds up.
+
+Real case (November 2026, an online shop's access log): 13,773 page views from 8,885 addresses with
+`"Google Chrome";v="154", "Chromium";v="154", "Not)A;Brand";v="24"` (154 writes `"Not A(Brand";v="99"`) or
+`"Chromium";v="149", "Google Chrome";v="149", "Not-A.Brand";v="99"` (that brand belongs to 157). None of those
+addresses added anything to the cart.
+
+What it does not cut: a `Sec-Ch-Ua` without `"Google Chrome"` or `"Microsoft Edge"` (Brave, Opera, Samsung), the old
+brand `" Not A;Brand";v="99"` (Opera Mobile still sends it), plain HTTP and versions outside the range. Tested with the
+14 `Sec-Ch-Ua` values of real browsers in the same log.
+
+With Cloudflare, `client_hints_window` must be 5 or less: a rule expression cannot exceed 4096 characters. In nginx
+and Apache the long expression is written in several pieces (nginx refuses a parameter longer than 4096).
 
 ## What is never cut
 
@@ -166,6 +187,6 @@ headers: only referer spam and version rules apply there.
   over HTTP/1.1 without Fetch Metadata. They say they are an automated browser, so they pass. If you run them from
   your server, do **not** put its address in `networks.allow`: your live checks with curl would pass too and you would
   not know whether the cut works.
-- **Cloudflare**: rules with a Chrome version or a language use `matches` (Business or Enterprise plan). Not tested on a real
+- **Cloudflare**: rules with a Chrome version, a language or `client_hints` use `matches` (Business or Enterprise plan). Not tested on a real
   account.
 - A bot driving a full real browser (every header, HTTP/2) from a home IP still gets through.

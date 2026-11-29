@@ -61,6 +61,8 @@ class Config:
     referers: tuple[str, ...] = ()
     languages: tuple[str, ...] = ()  # exact Accept-Language values of a scraper kit (with no Sec-Fetch-Mode)
     block_languages: tuple[str, ...] = ()  # primary languages cut for everyone, people included (opt-in)
+    client_hints: bool = False  # Sec-Ch-Ua whose GREASE brand does not belong to its Chrome version
+    client_hints_window: int = 40  # how many versions behind today's stable are checked
 
     # ---- derived lists -------------------------------------------------------------------------------------------
     def all_asns(self) -> tuple[str, ...]:
@@ -92,11 +94,16 @@ class Config:
 
     def has_stealth(self) -> bool:
         return bool(
-            self.fingerprint_list() or self.future_chrome or self.referers or self.languages or self.block_languages
+            self.fingerprint_list()
+            or self.future_chrome
+            or self.referers
+            or self.languages
+            or self.block_languages
+            or self.client_hints
         )
 
     def needs_chrome_versions(self) -> bool:
-        return self.future_chrome or any(f.chrome_behind for f in self.fingerprint_list())
+        return self.future_chrome or self.client_hints or any(f.chrome_behind for f in self.fingerprint_list())
 
     def declared_regex(self) -> str:
         return stealth.declared_regex(self.allow_agents)
@@ -107,6 +114,10 @@ class Config:
             if not versions:
                 raise ValueError("future_chrome needs the Chrome versions")
             rules.append(stealth.future_rule(versions, self.future_margin))
+        if self.client_hints:
+            if not versions:
+                raise ValueError("client_hints needs the Chrome versions")
+            rules.append(stealth.client_hints_rule(versions, self.client_hints_window))
         if self.referers:
             rules.append(stealth.referer_rule(self.referers))
         if self.languages:
@@ -232,6 +243,13 @@ class Config:
                 )
         if not 0 <= self.future_margin <= 50:
             raise ConfigError("stealth.future_margin must be between 0 and 50")
+        if not 1 <= self.client_hints_window <= 100:
+            raise ConfigError("stealth.client_hints_window must be between 1 and 100")
+        if self.client_hints and self.format == "cloudflare" and self.client_hints_window > CLOUDFLARE_CLIENT_HINTS:
+            raise ConfigError(
+                f"stealth.client_hints_window must be {CLOUDFLARE_CLIENT_HINTS} or less with Cloudflare: its rule "
+                "expressions are limited to 4096 characters"
+            )
         for d in self.referers:
             if not stealth.DOMAIN_RE.match(d):
                 raise ConfigError(f"stealth.referers: {d!r} must be a lowercase domain like 'spam.example'")
@@ -271,6 +289,8 @@ class Config:
             if not re.search(declared, ua, re.I):
                 raise ConfigError(f"stealth: {label} would not be recognised as a robot")  # cannot happen
 
+
+CLOUDFLARE_CLIENT_HINTS = 5  # versions behind stable that fit in a Cloudflare expression with the guards
 
 _FP_KEYS = {
     "name",
@@ -341,12 +361,14 @@ _SCHEMA: dict[str, dict[str, str]] = {
         "referers": "referers",
         "languages": "languages",
         "block_languages": "block_languages",
+        "client_hints": "client_hints",
+        "client_hints_window": "client_hints_window",
     },
 }
 _STRINGS = {"format", "caddy_prefix", "caddy_block_path", "caddy_ip_matcher", "nginx_prefix", "nftables_table"}
 _INTS = {"nftables_ports"}
-_INT = {"future_margin"}
-_BOOLS = {"ads_cut", "ai_protect", "future_chrome"}
+_INT = {"future_margin", "client_hints_window"}
+_BOOLS = {"ads_cut", "ai_protect", "future_chrome", "client_hints"}
 
 
 def from_dict(data: dict[str, Any]) -> Config:

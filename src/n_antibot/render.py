@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from . import __version__
 from .config import Config
 from .presets import AD_CLICK_PARAMS
-from .stealth import MOZILLA, SIGNED_HEADER, Rule, chrome_ua
+from .stealth import MOZILLA, SIGNED_HEADER, Rule, chrome_ua, regex_chunks
 
 # A paid-click identifier in the query string: gclid=..., msclkid=...
 AD_CLICK_RE = "(^|&)(" + "|".join(AD_CLICK_PARAMS) + ")="
@@ -233,7 +233,9 @@ def _nginx_stealth(bl: Blocklist, cfg: Config) -> list[str]:
             pattern.append("1")
         for k, (name, regex, _) in enumerate(r.odd, 1):
             # Present and not matching: absent ("") and matching give 0.
-            lines += [f"map {_nginx_var(name)} ${p}_s{i}_odd{k} {{", "\tdefault 1;", '\t"" 0;', f'\t"~{regex}" 0;', "}"]
+            # Long regexes are written as several lines: nginx refuses a parameter longer than 4096 characters.
+            chunks = [f'\t"~{c}" 0;' for c in regex_chunks(regex)]
+            lines += [f"map {_nginx_var(name)} ${p}_s{i}_odd{k} {{", "\tdefault 1;", '\t"" 0;', *chunks, "}"]
             fields.append(f"${p}_s{i}_odd{k}")
             pattern.append("1")
         if r.referer_regex:
@@ -329,7 +331,7 @@ def _apache_stealth(bl: Blocklist, cfg: Config) -> list[str]:
             lines.append(f'RewriteCond %{{HTTP:{name}}} "{regex}"')
         for name, regex, _ in r.odd:
             lines.append(f'RewriteCond %{{HTTP:{name}}} "."')
-            lines.append(f'RewriteCond %{{HTTP:{name}}} "!{regex}"')
+            lines += [f'RewriteCond %{{HTTP:{name}}} "!{c}"' for c in regex_chunks(regex)]
         if r.referer_regex:
             lines.append(f'RewriteCond %{{HTTP_REFERER}} "{r.referer_regex}" [NC]')
         for j in range(0, len(bl.keep_open), 8):

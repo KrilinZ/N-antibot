@@ -44,6 +44,13 @@ Sin cuentas · sin claves · sin JavaScript en tu web · código abierto (MIT)
 ---
 
 > [!NOTE]
+> **🆕 Novedad en la 0.11.0 (29-nov-2026): `Sec-Ch-Ua` de otra versión.** Chrome añade a `Sec-Ch-Ua` una marca
+> inventada que sale de su versión (la 154 escribe siempre `"Not A(Brand";v="99"`). Con `client_hints = true` se corta
+> el «Chrome» que la trae de otra versión: un bot que copia las cabeceras de un navegador y cambia el número. Salió del
+> registro real de una tienda: 13.773 páginas vistas desde 8.885 IP, ninguna con nada en la cesta. Probado con los 14
+> `Sec-Ch-Ua` de navegadores reales del mismo registro (Chrome, Edge, Brave, Samsung, WebView, Opera).
+> [Client hints](docs/es/navegadores-falsos.md#client-hints) · [Todos los cambios](CHANGELOG.md)
+>
 > **🆕 Novedad en la 0.10.0 (26-nov-2026): reglas de idioma.** Un «Chrome» que manda el idioma como lo escribe
 > Firefox (`en-US,en;q=0.5`) y sin `Sec-Ch-Ua` se corta con el preset `chrome-language-not-from-chrome`. Con
 > `languages` cortas los idiomas fijos de un kit de raspado (solo si además falta `Sec-Fetch-Mode`, así que un
@@ -296,6 +303,7 @@ antiguas: la estable era la 159), siempre por HTTP/1.1, con `Accept-Language` fi
 | Chrome con el idioma escrito como Firefox (`en-US,en;q=0.5`) y sin `Sec-Ch-Ua` | Chrome escribe el idioma siempre igual (`q=0.9`, `0.8`…) y manda `Sec-Ch-Ua`: son cabeceras prestadas de otra herramienta | `chrome-language-not-from-chrome` |
 | El idioma fijo de un kit de raspado, sin `Sec-Fetch-Mode` | Los valores exactos que tú pongas, por cualquier protocolo; un visitante real en ese idioma manda `Sec-Fetch-Mode` y entra | `languages = [...]` |
 | Todo un idioma (decisión tuya) | Corta también a las personas que navegan en ese idioma; buscadores e IA pasan | `block_languages = [...]` |
+| Un `Sec-Ch-Ua` de otra versión de Chrome | Chrome escribe en `Sec-Ch-Ua` una marca inventada que sale de su versión; un bot que copia las cabeceras y cambia el número la trae equivocada | `client_hints = true` |
 | Una versión de Chrome que aún no existe | Más nueva que la Canary de hoy (se lee cada día de la API oficial de versiones de Google) | `future_chrome = true` |
 | Spam de referer | Dominios que tú pongas, también dentro de una redirección como `google.com/url?q=http://dominio/` | `referers = [...]` |
 | Tu propia huella | Protocolo, HTTPS, cabeceras con valor exacto, cabeceras que faltan, Chrome con N versiones de retraso | `[[stealth.fingerprint]]` |
@@ -605,7 +613,7 @@ O aislado, con [pipx](https://pipx.pypa.io/):
 pipx install git+https://github.com/KrilinZ/N-antibot.git
 ```
 
-Para fijar una versión concreta añade la etiqueta al final: `...N-antibot.git@v0.10.0`.
+Para fijar una versión concreta añade la etiqueta al final: `...N-antibot.git@v0.11.0`.
 
 ### 🟦 Instalación en Caddy
 
@@ -755,7 +763,7 @@ n-antibot generate -f json -o n-antibot.json
 
 ```json
 {
-  "generator": "n-antibot 0.10.0",
+  "generator": "n-antibot 0.11.0",
   "generated_on": "2026-11-12",
   "asns": ["AS132203", "AS45090"],
   "ipv4": ["1.12.0.0/14", "1.116.0.0/15", "…"],

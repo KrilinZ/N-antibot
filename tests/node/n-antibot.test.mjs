@@ -120,7 +120,7 @@ test('middleware: 403 mode and blocked network (loopback)', async () => {
 });
 
 // Bots posing as a browser: tests/node/stealth.json is made by `n-antibot generate -f json` with every [stealth]
-// preset, future_chrome and two referer-spam domains (tests/test_stealth.py keeps it current).
+// preset, future_chrome, client_hints and two referer-spam domains (tests/test_stealth.py keeps it current).
 import { readFileSync } from 'node:fs';
 
 const stealthData = JSON.parse(readFileSync(new URL('./stealth.json', import.meta.url)));
@@ -129,7 +129,7 @@ const IMPOSTOR_HEADERS = { accept: 'text/html', 'accept-language': 'zh-CN,zh;q=0
 const REAL = IMPOSTOR.replace('Chrome/144', 'Chrome/159');
 const REAL_HEADERS = {
   'accept-language': 'es-ES,es;q=0.9',
-  'sec-ch-ua': '"Chromium";v="159", "Google Chrome";v="159"',
+  'sec-ch-ua': '"Chromium";v="159", "Google Chrome";v="159", "Not/A)Brand";v="8"',
   'sec-fetch-mode': 'navigate',
   'sec-fetch-dest': 'document',
 };
@@ -160,6 +160,13 @@ test('fingerprints: the impostor is cut, browsers, search engines and AI crawler
   assert.equal(run(REAL, { 'accept-language': 'zh-TW,zh;q=0.9', 'sec-ch-ua': '"Chromium";v="159"' }, '2.0').match, 'fixed-language');
   // HeadlessChrome declares itself (a site's own Playwright checks).
   assert.equal(run('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36', { 'accept-language': 'fr' }).blocked, false);
+  // Client hints: a Sec-Ch-Ua pasted from another Chrome version is cut; the real ones pass.
+  const pasted = { ...REAL_HEADERS, 'sec-ch-ua': '"Google Chrome";v="154", "Chromium";v="154", "Not)A;Brand";v="24"' };
+  assert.equal(run(REAL.replace('Chrome/159', 'Chrome/154'), pasted, '2.0').match, 'chrome-client-hints-mismatch');
+  const real154 = { ...REAL_HEADERS, 'sec-ch-ua': '"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"' };
+  assert.equal(run(REAL.replace('Chrome/159', 'Chrome/154'), real154, '2.0').blocked, false);
+  const edge = { ...REAL_HEADERS, 'sec-ch-ua': '"Not-A.Brand";v="99", "Microsoft Edge";v="157", "Chromium";v="157"' };
+  assert.equal(run(REAL.replace('Chrome/159', 'Chrome/157') + ' Edg/157.0.0.0', edge, '2.0').blocked, false);
   const spam = { ...REAL_HEADERS, referer: 'https://www.google.com/url?q=http://m.baidu.com/' };
   assert.equal(run(REAL, spam, '2.0').match, 'referer-spam');
   for (const ua of [
