@@ -2,6 +2,19 @@
 
 All notable changes to N-antibot. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.11.0 (2026-11-29)
+
+- **A `Sec-Ch-Ua` from another version (`[stealth] client_hints = true`).** Since Chrome 105 the made-up ("GREASE")
+  brand in `Sec-Ch-Ua` is computed from the major version: 154 always writes `"Not A(Brand";v="99"`, 158
+  `"Not.A/Brand";v="24"`. Edge, Brave, Samsung Internet and Android WebView use the same code. A "Chrome" or "Edge"
+  over HTTPS that carries another version's brand, or whose Chromium version differs, is cut. Seen in a real shop's
+  log: 13,773 page views from 8,885 addresses, none of which added anything to the cart.
+- Versions from `client_hints_window` (40 by default) behind today's stable up to Canary + 1 are checked, read from
+  Google's version history when generating; others are never cut by this rule. The old brand `" Not A;Brand";v="99"`
+  (Opera Mobile) passes. With Cloudflare the window is limited to 5 (4096-character expressions).
+- nginx and Apache get long regular expressions in several pieces (nginx refuses parameters over 4096 characters).
+- The safety net now sends each sample Chrome with the `Sec-Ch-Ua` its version really writes.
+
 ## 0.10.0 (2026-11-26)
 
 - **Language rules.** New preset `chrome-language-not-from-chrome`: Chrome 90+ over HTTPS without `Sec-Ch-Ua` and with

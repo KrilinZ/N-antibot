@@ -144,6 +144,65 @@ def primary_language_regex(codes: tuple[str, ...]) -> str:
     return "^(" + "|".join(codes) + ")([-;,]|$)"
 
 
+# ---- client hints: the GREASE brand of Sec-Ch-Ua -------------------------------------------------------------------
+# Chrome adds a made-up brand to Sec-Ch-Ua so that servers do not parse it naively ("GREASE"). Since Chrome 105 that
+# brand is not random: it is computed from the major version (Chromium's user_agent_utils.cc, seeded with the major).
+# For 154 it is always "Not A(Brand";v="99", for 158 "Not.A/Brand";v="24". Edge, Brave, Samsung Internet and Android
+# WebView use the same code. A bot that copies Sec-Ch-Ua from one version and pastes it under another gets it wrong.
+_GREASE_CHARS = (" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_")
+_GREASE_VERSIONS = ("8", "99", "24")
+GREASE_SINCE = 105
+# Brand of Chrome 89-104 and of some browsers built on Chromium (Opera Mobile still sends it): always let in.
+OLD_GREASE = '" Not A;Brand";v="99"'
+CLIENT_HINTS_RULE = "chrome-client-hints-mismatch"
+
+
+def grease_brand(major: int) -> str:
+    """The GREASE entry that Chrome `major` writes in Sec-Ch-Ua, e.g. '"Not A(Brand";v="99"' for 154."""
+    first, second = _GREASE_CHARS[major % 11], _GREASE_CHARS[(major + 1) % 11]
+    return f'"Not{first}A{second}Brand";v="{_GREASE_VERSIONS[major % 3]}"'
+
+
+def literal_regex(text: str) -> str:
+    """Regex for this exact text, written so Caddy (RE2), nginx and Apache (PCRE), Cloudflare and JavaScript read it the
+    same way inside a quoted string: quotes become \x22, and only the characters that need it are escaped."""
+    out = []
+    for ch in text:
+        if ch == '"':
+            out.append("\\x22")
+        elif ch in "\\.^$|?*+()[]":
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def client_hints_rule(versions: Mapping[str, int], window: int) -> Rule:
+    """Sec-Ch-Ua of Google Chrome or Edge whose GREASE brand is not the one that version writes.
+
+    Only the versions from `window` behind today's stable up to today's Canary + 1 are checked: a version outside that
+    range (older, or newer than the configuration) is never cut by this rule.
+    """
+    hi = versions["canary"] + 1
+    lo = max(GREASE_SINCE, versions["stable"] - window)
+    brand = r"\x22(Google Chrome|Microsoft Edge)\x22;v=\x22" + number_regex(lo, hi) + r"\x22"
+    alts = []
+    for n in range(lo, hi + 1):
+        # Without the opening quote: shorter, and the brand names cannot appear anywhere else in the header.
+        chromium, grease = literal_regex(f'Chromium";v="{n}"'), literal_regex(grease_brand(n)[1:])
+        alts.append(f"{chromium}.*{grease}|{grease}.*{chromium}")
+    alts.append(literal_regex(OLD_GREASE[1:]))
+    stable = versions["stable"]
+    bad = f'"Google Chrome";v="{stable}", "Chromium";v="{stable}", "Not)A;Brand";v="1"'
+    return Rule(
+        CLIENT_HINTS_RULE,
+        chrome_ua(),
+        https=True,
+        matching=(("Sec-Ch-Ua", brand, bad),),
+        odd=(("Sec-Ch-Ua", "(" + "|".join(alts) + ")", bad),),
+    )
+
+
 # Ready-made rules. All opt-in: list them under [stealth] presets.
 FINGERPRINT_PRESETS: dict[str, Fingerprint] = {
     f.name: f
@@ -209,7 +268,7 @@ _CHROME_HEADERS = (
     ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
     ("Accept-Encoding", "gzip, deflate, br, zstd"),
     ("Accept-Language", "es-ES,es;q=0.9"),
-    ("Sec-Ch-Ua", '"Chromium";v="CURRENT", "Google Chrome";v="CURRENT"'),
+    ("Sec-Ch-Ua", '"Chromium";v="CURRENT", "Google Chrome";v="CURRENT", GREASE'),
     ("Sec-Ch-Ua-Mobile", "?0"),
     ("Sec-Ch-Ua-Platform", '"Windows"'),
     ("Sec-Fetch-Site", "none"),
@@ -440,6 +499,44 @@ def number_regex(lo: int, hi: int | None = None) -> str:
     return "(" + "|".join(parts) + ")"
 
 
+def regex_chunks(regex: str, limit: int = 1500) -> list[str]:
+    """Split a regex that is one group of alternatives, "(a|b|c)", into several groups no longer than `limit`.
+
+    nginx refuses a parameter longer than 4096 characters, and Apache a line longer than 8192. "Matches none of the
+    chunks" is the same as "does not match the whole", so an `odd` condition can be written as several. A regex that is
+    not one group of alternatives, or that is short, comes back whole.
+    """
+    if len(regex) <= limit or not (regex.startswith("(") and regex.endswith(")")):
+        return [regex]
+    parts: list[str] = []
+    depth, i, start, inner = 0, 0, 0, regex[1:-1]
+    while i < len(inner):
+        ch = inner[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:  # the first group closes before the end: not one group
+                return [regex]
+        elif ch == "|" and depth == 0:
+            parts.append(inner[start:i])
+            start = i + 1
+        i += 1
+    parts.append(inner[start:])
+    out: list[str] = []
+    current: list[str] = []
+    for part in parts:
+        if current and len("|".join([*current, part])) + 2 > limit:
+            out.append("(" + "|".join(current) + ")")
+            current = []
+        current.append(part)
+    out.append("(" + "|".join(current) + ")")
+    return out
+
+
 def declared_regex(extra: tuple[str, ...] = ()) -> str:
     words = list(dict.fromkeys(w.lower() for w in (*DECLARED, *AI_AGENTS, *extra)))
     words = [w for w in words if not any(o != w and o in w for o in words)]  # "gptbot" is covered by "bot"
@@ -616,9 +713,9 @@ def _canon(protocol: str) -> str:
 
 
 def sample(req: Request, version: int) -> tuple[str, dict[str, str]]:
-    """User-Agent and headers of a sample request with CURRENT replaced by a Chrome version."""
+    """User-Agent and headers of a sample request: CURRENT becomes a Chrome version and GREASE its brand."""
     ua = req.user_agent.replace("CURRENT", str(version))
-    return ua, {k: v.replace("CURRENT", str(version)) for k, v in req.headers}
+    return ua, {k: v.replace("GREASE", grease_brand(version)).replace("CURRENT", str(version)) for k, v in req.headers}
 
 
 def worst_case(rule: Rule, user_agent: str, versions: Mapping[str, int]) -> Request:

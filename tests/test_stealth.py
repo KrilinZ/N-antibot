@@ -42,7 +42,7 @@ REAL_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "es-ES,es;q=0.9",
     "Accept-Encoding": "gzip, deflate, br, zstd",
-    "Sec-Ch-Ua": '"Chromium";v="159", "Google Chrome";v="159", "Not_A Brand";v="99"',
+    "Sec-Ch-Ua": '"Chromium";v="159", "Google Chrome";v="159", "Not/A)Brand";v="8"',
     "Sec-Ch-Ua-Mobile": "?0",
     "Sec-Ch-Ua-Platform": '"Windows"',
     "Sec-Fetch-Site": "none",
@@ -74,7 +74,13 @@ FIXED = "zh-TW,zh;q=0.9"  # a kit's fixed Accept-Language, for [stealth] languag
 
 
 def stealth_cfg(fmt: str = "caddy", **extra):
-    body = {"presets": ALL, "future_chrome": True, "referers": ["m.baidu.com", "aocr.org"], "languages": [FIXED]}
+    body = {
+        "presets": ALL,
+        "future_chrome": True,
+        "referers": ["m.baidu.com", "aocr.org"],
+        "languages": [FIXED],
+        "client_hints": True,
+    }
     body.update(extra)
     return from_dict(
         {
@@ -324,6 +330,104 @@ def test_combined_logs_have_no_headers_so_only_referer_and_version_rules_apply()
 FIXTURE = Path(__file__).parent / "node" / "stealth.json"
 
 
+# ---- client hints (GREASE brand) -------------------------------------------------------------------------------------
+# Sec-Ch-Ua values sent by real browsers, copied from a real access log in November 2026.
+REAL_CLIENT_HINTS = [
+    ('"Chromium";v="154", "Google Chrome";v="154", "Not A(Brand";v="99"', 154),
+    ('"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"', 158),
+    ('"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"', 156),
+    ('"Chromium";v="152", "Not?A_Brand";v="24", "Google Chrome";v="152"', 152),
+    ('"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"', 157),
+    ('"Google Chrome";v="155", "Chromium";v="155", "Not(A:Brand";v="24"', 155),
+    ('"Not-A.Brand";v="99", "Microsoft Edge";v="157", "Chromium";v="157"', 157),
+    ('"Chromium";v="154", "Microsoft Edge";v="154", "Not A(Brand";v="99"', 154),
+    ('"Chromium";v="158", "Not.A/Brand";v="24", "Brave";v="158"', 158),
+    ('"Chromium";v="148", "Samsung Browser";v="31.0", "Not/A)Brand";v="99"', 148),
+    ('"Not-A.Brand";v="99", "Android WebView";v="157", "Chromium";v="157"', 157),
+    ('"Chromium";v="156", "OperaMobile";v="104", "Opera";v="140", " Not A;Brand";v="99"', 156),
+    ('"Google Chrome";v="149", "Chromium";v="149", "Not)A;Brand";v="24"', 149),
+    ('"Google Chrome";v="153", "Not_A Brand";v="8", "Chromium";v="153"', 153),
+]
+# What the bot sent: a Sec-Ch-Ua from one Chrome version pasted under another (13,773 page views, 8,885 addresses).
+FAKE_CLIENT_HINTS = [
+    ('"Google Chrome";v="154", "Chromium";v="154", "Not)A;Brand";v="24"', 154),
+    ('"Google Chrome";v="130", "Chromium";v="130", "Not)A;Brand";v="24"', 130),
+    ('"Chromium";v="149", "Google Chrome";v="149", "Not-A.Brand";v="99"', 149),
+    ('"Chromium";v="145", "Google Chrome";v="145", "Not-A.Brand";v="99"', 145),
+    ('"Chromium";v="150", "Microsoft Edge";v="150", "Not-A.Brand";v="99"', 150),
+    # The brands of 154, with Chromium saying 150: no browser sends two different versions.
+    ('"Chromium";v="150", "Google Chrome";v="154", "Not A(Brand";v="99"', 154),
+]
+
+
+def _chrome(version: int, sec_ch_ua: str, **extra) -> tuple[str, dict]:
+    ua = REAL_UA.replace("Chrome/159", f"Chrome/{version}")
+    return ua, {**REAL_HEADERS, "Sec-Ch-Ua": sec_ch_ua, **extra}
+
+
+def client_hints_cfg(**extra):
+    return from_dict(
+        {"networks": {"presets": []}, "robots": {"presets": []}, "stealth": {"client_hints": True, **extra}}
+    )
+
+
+def test_grease_brand_is_the_one_chrome_writes():
+    for value, version in REAL_CLIENT_HINTS:
+        if "Opera" not in value:
+            assert stealth.grease_brand(version) in value, value
+    assert stealth.grease_brand(108) == '"Not?A_Brand";v="8"'
+    assert stealth.grease_brand(120) == '"Not_A Brand";v="8"'
+    assert stealth.grease_brand(124) == '"Not-A.Brand";v="99"'
+
+
+def test_client_hints_rule_cuts_pasted_brands_and_never_real_browsers():
+    cfg = client_hints_cfg()
+    for value, version in REAL_CLIENT_HINTS:
+        ua, headers = _chrome(version, value)
+        for proto in ("HTTP/1.1", "HTTP/2", "HTTP/3"):
+            assert would_cut(cfg, ua, headers, proto) is None, value
+    for value, version in FAKE_CLIENT_HINTS:
+        ua, headers = _chrome(version, value)
+        assert would_cut(cfg, ua, headers, "HTTP/2") == stealth.CLIENT_HINTS_RULE, value
+        # Plain HTTP, a signed agent, a declared robot and the headless browser of a site's own checks: never.
+        assert would_cut(cfg, ua, headers, "HTTP/1.1", https=False) is None
+        assert would_cut(cfg, ua, {**headers, "Signature-Agent": '"https://chatgpt.com"'}, "HTTP/2") is None
+        bot = ua + " (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+        assert would_cut(cfg, bot, headers, "HTTP/2") is None
+        assert would_cut(cfg, ua.replace("Chrome/", "HeadlessChrome/"), headers, "HTTP/2") is None
+    # No Sec-Ch-Ua at all, or a version outside the window: this rule says nothing.
+    ua, headers = _chrome(154, "")
+    assert would_cut(cfg, ua, {k: v for k, v in headers.items() if k != "Sec-Ch-Ua"}, "HTTP/2") is None
+    ua, headers = _chrome(110, '"Google Chrome";v="110", "Chromium";v="110", "Not)A;Brand";v="1"')
+    assert would_cut(cfg, ua, headers, "HTTP/2") is None
+    assert would_cut(client_hints_cfg(client_hints_window=60), ua, headers, "HTTP/2") == stealth.CLIENT_HINTS_RULE
+
+
+def test_client_hints_window_and_cloudflare_limit():
+    with pytest.raises(ConfigError, match="client_hints_window"):
+        client_hints_cfg(client_hints_window=0)
+    with pytest.raises(ConfigError, match="4096"):
+        from_dict({"output": {"format": "cloudflare"}, "stealth": {"client_hints": True}})
+    cfg = from_dict({"output": {"format": "cloudflare"}, "stealth": {"client_hints": True, "client_hints_window": 5}})
+    expression = generate(cfg, fetch=lambda a, **_: [], chrome=CHROME_VERSIONS).strip().splitlines()[-1]
+    assert len(expression) <= 4096
+    assert "gpt" in expression and "Not\\\\.A/Brand" in expression
+    # nginx and Apache get the long regex in pieces they accept; together they say the same.
+    rule = stealth.client_hints_rule(VERSIONS, 40)
+    pieces = stealth.regex_chunks(rule.odd[0][1])
+    assert len(pieces) > 1 and all(len(c) <= 1500 for c in pieces)
+    for value, _ in REAL_CLIENT_HINTS + FAKE_CLIENT_HINTS:
+        whole = bool(re.search(rule.odd[0][1], value))
+        assert whole == any(re.search(c, value) for c in pieces), value
+
+
+def test_client_hints_rule_needs_chrome_versions():
+    cfg = client_hints_cfg()
+    assert cfg.needs_chrome_versions()
+    with pytest.raises(ValueError):
+        cfg.stealth_rules(None)
+
+
 def node_fixture() -> str:
     cfg = stealth_cfg("json")
     import n_antibot.ai as ai
@@ -544,6 +648,11 @@ def test_server_cuts_the_impostor_and_lets_everyone_else_in(https_server, reques
     spam = {**REAL_HEADERS, "Referer": "https://www.google.com/url?q=http://m.baidu.com/"}
     assert curl(port, REAL_UA, spam, http2=h2) == cut
     assert curl(port, REAL_UA, {**REAL_HEADERS, "Referer": "https://www.google.com/"}, http2=h2) == 200
+    # Client hints: a Sec-Ch-Ua pasted from another version is cut; the ones real browsers send pass.
+    for value, version in FAKE_CLIENT_HINTS:
+        assert curl(port, *_chrome(version, value), http2=h2) == cut, value
+    for value, version in REAL_CLIENT_HINTS:
+        assert curl(port, *_chrome(version, value), http2=h2) == 200, value
 
 
 @pytest.mark.parametrize("https_server", SERVERS, indirect=True)

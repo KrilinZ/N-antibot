@@ -11,4 +11,6 @@ exclude = ["/.well-known/*", "/api/*"]
 presets = ["chrome-http1-without-fetch-metadata", "chrome-without-fetch-metadata", "residential-proxy-zh",
            "chrome-language-not-from-chrome"]
 future_chrome = true
+# A Sec-Ch-Ua copied from another Chrome version: its made-up brand does not match the version (0.11.0).
+client_hints = true
 referers = []

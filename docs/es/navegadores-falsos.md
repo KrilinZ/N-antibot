@@ -40,6 +40,7 @@ exclude = ["/.well-known/*", "/api/*"]
 [stealth]
 presets = ["chrome-http1-without-fetch-metadata", "chrome-without-fetch-metadata", "residential-proxy-zh"]
 future_chrome = true
+client_hints = true
 referers = []
 ```
 
@@ -62,6 +63,7 @@ sudo caddy reload --config /etc/caddy/Caddyfile
 | `chrome-language-not-from-chrome` | Chrome 90 o posterior, HTTPS, sin `Sec-Ch-Ua` y con un `Accept-Language` que Chrome no escribe nunca (por ejemplo el de Firefox, `en-US,en;q=0.5`). |
 | `languages = ["zh-CN,zh;q=0.9,en;q=0.8"]` | Chrome, HTTPS, sin `Sec-Fetch-Mode` y `Accept-Language` igual a uno de esos valores, por cualquier protocolo. Es `residential-proxy-zh` ampliado a los idiomas que tú digas. |
 | `block_languages = ["zh"]` | Cualquier navegador cuyo primer idioma sea uno de esos (`zh` vale para `zh`, `zh-CN`, `zh-TW`…). **Corta también a las personas** que navegan en ese idioma: ver [Idiomas](#idiomas). |
+| `client_hints = true` | Chrome o Edge por HTTPS cuyo `Sec-Ch-Ua` no es el que escribe esa versión. Chrome añade una marca inventada («GREASE») que sale de la versión: la 154 escribe siempre `"Not A(Brand";v="99"` y la 158 `"Not.A/Brand";v="24"`. Un bot que copia el `Sec-Ch-Ua` de una versión y lo pega bajo otra se equivoca. Mira las versiones desde `client_hints_window` (40 por defecto) por detrás de la estable hasta la Canary + 1; fuera de ese tramo no corta. Ver [Client hints](#client-hints). |
 | `future_chrome = true` | Chrome más nuevo que la Canary de hoy + `future_margin` (2 por defecto). La versión se lee de la API oficial de Google (`versionhistory.googleapis.com`) al generar; si no responde, no se escribe nada. |
 | `referers = ["spam.example"]` | El `Referer` contiene ese dominio, también dentro de `google.com/url?q=http://spam.example/` o codificado (`%2F%2Fspam.example`). |
 
@@ -101,6 +103,25 @@ presets = ["chrome-language-not-from-chrome"]
 languages = ["zh-CN,zh;q=0.9,en;q=0.8"]
 # block_languages = ["zh"]   # solo si no vendes en chino: corta también a personas
 ```
+
+## Client hints
+
+`client_hints = true` corta al bot que manda un `Sec-Ch-Ua` completo y bien formado, pero de otra versión. Todo Chrome
+desde la 105 añade a `Sec-Ch-Ua` una marca de mentira cuyo texto sale de la versión (código de Chromium,
+`user_agent_utils.cc`): dos caracteres de `" (:-./);=?_"` y un número de `8`, `99` o `24`, elegidos con la versión.
+Edge, Brave, Samsung Internet y Android WebView usan el mismo código, así que siempre cuadra.
+
+Caso real (noviembre de 2026, registro de accesos de una tienda): 13.773 páginas vistas desde 8.885 IP con
+`"Google Chrome";v="154", "Chromium";v="154", "Not)A;Brand";v="24"` (la 154 escribe `"Not A(Brand";v="99"`) o
+`"Chromium";v="149", "Google Chrome";v="149", "Not-A.Brand";v="99"` (esa marca es la de la 157). Ninguna de esas IP
+añadió nada a la cesta.
+
+Qué no corta: `Sec-Ch-Ua` sin `"Google Chrome"` ni `"Microsoft Edge"` (Brave, Opera, Samsung), la marca antigua
+`" Not A;Brand";v="99"` (Opera Mobile la sigue mandando), HTTP sin cifrar y las versiones fuera del tramo. Se probó
+con los 14 `Sec-Ch-Ua` de navegadores reales del mismo registro.
+
+Con Cloudflare, `client_hints_window` debe ser 5 o menos: la expresión de una regla no puede pasar de 4096 caracteres.
+En nginx y Apache la expresión larga se escribe en varios trozos (nginx no admite un parámetro de más de 4096).
 
 ## Qué nunca se corta
 
@@ -165,6 +186,6 @@ no hay cabeceras: solo se aplican el spam de referer y las reglas de versión.
   `HeadlessChrome` por HTTP/1.1 y sin Fetch Metadata. Como dicen que son un navegador automático, pasan. Si las
   lanzas desde tu servidor, **no** pongas su IP en `networks.allow`: tus comprobaciones en vivo con curl también
   pasarían y no sabrías si el corte funciona.
-- **Cloudflare**: las reglas con versión de Chrome o con idioma usan `matches` (plan Business o Enterprise). Sin probar en una
+- **Cloudflare**: las reglas con versión de Chrome, con idioma o `client_hints` usan `matches` (plan Business o Enterprise). Sin probar en una
   cuenta real.
 - Un bot que maneja un navegador real completo (todas las cabeceras, HTTP/2) desde una IP doméstica sigue pasando.
