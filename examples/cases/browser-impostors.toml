@@ -13,4 +13,6 @@ presets = ["chrome-http1-without-fetch-metadata", "chrome-without-fetch-metadata
 future_chrome = true
 # A Sec-Ch-Ua copied from another Chrome version: its made-up brand does not match the version (0.11.0).
 client_hints = true
+# Chrome's Accept (it asks for signed exchanges) under the name of Safari or Firefox, which never send it (0.12.0).
+borrowed_accept = true
 referers = []

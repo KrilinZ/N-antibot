@@ -120,7 +120,8 @@ test('middleware: 403 mode and blocked network (loopback)', async () => {
 });
 
 // Bots posing as a browser: tests/node/stealth.json is made by `n-antibot generate -f json` with every [stealth]
-// preset, future_chrome, client_hints and two referer-spam domains (tests/test_stealth.py keeps it current).
+// preset, future_chrome, client_hints, borrowed_accept and two referer-spam domains (tests/test_stealth.py keeps it
+// current).
 import { readFileSync } from 'node:fs';
 
 const stealthData = JSON.parse(readFileSync(new URL('./stealth.json', import.meta.url)));
@@ -167,6 +168,17 @@ test('fingerprints: the impostor is cut, browsers, search engines and AI crawler
   assert.equal(run(REAL.replace('Chrome/159', 'Chrome/154'), real154, '2.0').blocked, false);
   const edge = { ...REAL_HEADERS, 'sec-ch-ua': '"Not-A.Brand";v="99", "Microsoft Edge";v="157", "Chromium";v="157"' };
   assert.equal(run(REAL.replace('Chrome/159', 'Chrome/157') + ' Edg/157.0.0.0', edge, '2.0').blocked, false);
+  // Chrome's Accept (it asks for signed exchanges) under the name of Safari or Firefox; their own Accept passes.
+  const chromeAccept = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7';
+  const borrowed = { accept: chromeAccept, 'accept-language': 'en-US,en;q=0.9', 'sec-fetch-mode': 'navigate' };
+  const safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15';
+  const firefox = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) Gecko/20100101 Firefox/135.0';
+  for (const ua of [safari, firefox]) {
+    assert.equal(run(ua, borrowed, '2.0').match, 'accept-borrowed-from-chrome', ua);
+    assert.equal(run(ua, { ...borrowed, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }, '2.0').blocked, false, ua);
+  }
+  assert.equal(run(REAL, { ...REAL_HEADERS, accept: chromeAccept }, '2.0').blocked, false);
+  assert.equal(run(safari.replace('Version/16.0', 'CriOS/159.0.0.0 Mobile/15E148'), borrowed, '2.0').blocked, false);
   const spam = { ...REAL_HEADERS, referer: 'https://www.google.com/url?q=http://m.baidu.com/' };
   assert.equal(run(REAL, spam, '2.0').match, 'referer-spam');
   for (const ua of [

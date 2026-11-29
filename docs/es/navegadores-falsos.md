@@ -41,6 +41,7 @@ exclude = ["/.well-known/*", "/api/*"]
 presets = ["chrome-http1-without-fetch-metadata", "chrome-without-fetch-metadata", "residential-proxy-zh"]
 future_chrome = true
 client_hints = true
+borrowed_accept = true
 referers = []
 ```
 
@@ -64,6 +65,7 @@ sudo caddy reload --config /etc/caddy/Caddyfile
 | `languages = ["zh-CN,zh;q=0.9,en;q=0.8"]` | Chrome, HTTPS, sin `Sec-Fetch-Mode` y `Accept-Language` igual a uno de esos valores, por cualquier protocolo. Es `residential-proxy-zh` ampliado a los idiomas que tú digas. |
 | `block_languages = ["zh"]` | Cualquier navegador cuyo primer idioma sea uno de esos (`zh` vale para `zh`, `zh-CN`, `zh-TW`…). **Corta también a las personas** que navegan en ese idioma: ver [Idiomas](#idiomas). |
 | `client_hints = true` | Chrome o Edge por HTTPS cuyo `Sec-Ch-Ua` no es el que escribe esa versión. Chrome añade una marca inventada («GREASE») que sale de la versión: la 154 escribe siempre `"Not A(Brand";v="99"` y la 158 `"Not.A/Brand";v="24"`. Un bot que copia el `Sec-Ch-Ua` de una versión y lo pega bajo otra se equivoca. Mira las versiones desde `client_hints_window` (40 por defecto) por detrás de la estable hasta la Canary + 1; fuera de ese tramo no corta. Ver [Client hints](#client-hints). |
+| `borrowed_accept = true` | `User-Agent` de Firefox, o de Safari tal como lo escribe Apple, con un `Accept` que contiene `application/signed-exchange`. Solo Chromium lo pide; Safari y Firefox no lo mandan nunca. Por cualquier protocolo, también HTTP sin cifrar. Ver [El Accept prestado](#el-accept-prestado). |
 | `future_chrome = true` | Chrome más nuevo que la Canary de hoy + `future_margin` (2 por defecto). La versión se lee de la API oficial de Google (`versionhistory.googleapis.com`) al generar; si no responde, no se escribe nada. |
 | `referers = ["spam.example"]` | El `Referer` contiene ese dominio, también dentro de `google.com/url?q=http://spam.example/` o codificado (`%2F%2Fspam.example`). |
 
@@ -122,6 +124,35 @@ con los 14 `Sec-Ch-Ua` de navegadores reales del mismo registro.
 
 Con Cloudflare, `client_hints_window` debe ser 5 o menos: la expresión de una regla no puede pasar de 4096 caracteres.
 En nginx y Apache la expresión larga se escribe en varios trozos (nginx no admite un parámetro de más de 4096).
+
+## El Accept prestado
+
+`borrowed_accept = true` corta al bot que cambia de nombre pero no de cabeceras. Cuando un navegador abre una página
+dice en `Accept` qué formatos entiende, y cada motor lo escribe a su manera:
+
+| Navegador | `Accept` al abrir una página |
+|---|---|
+| Chrome, Edge, Opera, Brave, Samsung, WebView (Chromium) | `text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7` |
+| Safari y Firefox | `text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8` (Firefox añadió imágenes en algunas versiones) |
+
+Los «signed exchanges» son una tecnología que solo implementó Chromium; Firefox y Safari la rechazaron y no la piden
+nunca. Un `User-Agent` de Firefox o de Safari con `application/signed-exchange` en el `Accept` es un programa que
+conserva las cabeceras de Chrome y solo ha cambiado el nombre.
+
+Caso real (noviembre de 2026, registro de accesos de una tienda): horas después de cortar a sus falsos Chrome, el mismo
+raspador siguió como «Safari 16», «Safari 15.6» y «Firefox 135», una página por IP: 3.705 peticiones desde 1.930 IP en
+32 horas, con el `Accept`, el `Accept-Encoding` (`gzip, deflate, br, zstd`), el idioma (`en-US,en;q=0.9`) y el
+`Priority` de Chrome. Ninguna de esas IP cargó un script ni trajo cookie. Los Safari y Firefox de verdad del mismo
+registro (4.820 peticiones desde 2.306 IP) no mandaron ese `Accept` ni una vez.
+
+Qué mira: que el `User-Agent` sea de Firefox (`Gecko/… Firefox/…`) o el de Safari tal como lo escribe Apple
+(`Version/16.0 Safari/605.1.15`, con `Mobile/15E148` delante en iPhone y iPad) y que el `Accept` contenga
+`application/signed-exchange`. Qué no mira: nada que lleve `Chrome/` (Edge, Opera, Samsung, WebView), Chrome y Firefox
+en iPhone (`CriOS/`, `FxiOS/`), los navegadores de dentro de una app (Instagram, Facebook…) y las peticiones sin
+`Accept`. A quién podría cortar: a alguien que usa Chrome con una extensión que le cambia el `User-Agent` a Safari o
+Firefox, o que imita un iPhone con el modo de dispositivo de las herramientas de desarrollo.
+
+No necesita las versiones de Chrome, así que no descarga nada al generar.
 
 ## Qué nunca se corta
 
@@ -186,6 +217,6 @@ no hay cabeceras: solo se aplican el spam de referer y las reglas de versión.
   `HeadlessChrome` por HTTP/1.1 y sin Fetch Metadata. Como dicen que son un navegador automático, pasan. Si las
   lanzas desde tu servidor, **no** pongas su IP en `networks.allow`: tus comprobaciones en vivo con curl también
   pasarían y no sabrías si el corte funciona.
-- **Cloudflare**: las reglas con versión de Chrome, con idioma o `client_hints` usan `matches` (plan Business o Enterprise). Sin probar en una
-  cuenta real.
+- **Cloudflare**: las reglas con versión de Chrome, con idioma, `client_hints` o `borrowed_accept` usan `matches` (plan
+  Business o Enterprise). Sin probar en una cuenta real.
 - Un bot que maneja un navegador real completo (todas las cabeceras, HTTP/2) desde una IP doméstica sigue pasando.

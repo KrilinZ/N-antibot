@@ -71,6 +71,56 @@ ANDROID_HEADERS = {
     "Sec-Fetch-Dest": "document",
 }
 FIXED = "zh-TW,zh;q=0.9"  # a kit's fixed Accept-Language, for [stealth] languages
+# Seen in November 2026, hours after the fake Chromes were cut: the same scraper under the name of Safari and of
+# Firefox, one page per address, still with Chrome's header set (its Accept asks for signed exchanges, which only
+# Chromium does). 3,705 requests from 1,930 addresses in 32 hours; none of those addresses loaded a script or carried
+# a cookie, and the real Safari and Firefox of the same log (4,820 requests) never sent that Accept.
+BORROWED_UAS = [
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 "
+    "Safari/605.1.15",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6.1 "
+    "Safari/605.1.15",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:135.0) Gecko/20100101 Firefox/135.0",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) Gecko/20100101 Firefox/135.0",
+]
+BORROWED_HEADERS = {
+    "Accept": stealth.CHROME_ACCEPT,
+    "Accept-Encoding": "gzip, deflate, br, zstd",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Cache-Control": "max-age=0",
+    "Priority": "u=0, i",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-User": "?1",
+    "Sec-Fetch-Dest": "document",
+    "Upgrade-Insecure-Requests": "1",
+    "Referer": "https://shop.example/",
+}
+# What Safari and Firefox really send when they open a page (two generations of Firefox).
+NOT_CHROME_ACCEPTS = [
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/png,image/svg+xml,*/*;q=0.8",
+]
+# Browsers built on Chromium, or that say Chrome somewhere: they send Chrome's Accept and that is right.
+CHROMIUM_UAS = [
+    REAL_UA,
+    REAL_UA + " Edg/159.0.0.0",
+    REAL_UA + " OPR/123.0.0.0",
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/29.0 Chrome/136.0.0.0 "
+    "Mobile Safari/537.36",
+    "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP4A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 "
+    "Chrome/159.0.0.0 Mobile Safari/537.36",
+]
+# WebKit on iPhone under other names, and an in-app browser: not Safari as Apple writes it, never judged.
+OTHER_WEBKIT_UAS = [
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+    "CriOS/159.0.0.0 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/145.0 "
+    "Mobile/15E148 Safari/605.1.15",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 "
+    "Instagram 400.0.0.0",
+]
 
 
 def stealth_cfg(fmt: str = "caddy", **extra):
@@ -80,6 +130,7 @@ def stealth_cfg(fmt: str = "caddy", **extra):
         "referers": ["m.baidu.com", "aocr.org"],
         "languages": [FIXED],
         "client_hints": True,
+        "borrowed_accept": True,
     }
     body.update(extra)
     return from_dict(
@@ -428,6 +479,54 @@ def test_client_hints_rule_needs_chrome_versions():
         cfg.stealth_rules(None)
 
 
+def borrowed_accept_cfg(fmt: str = "caddy"):
+    return from_dict(
+        {
+            "networks": {"presets": []},
+            "robots": {"presets": []},
+            "output": {"format": fmt},
+            "stealth": {"borrowed_accept": True},
+        }
+    )
+
+
+def test_borrowed_accept_cuts_a_safari_or_firefox_with_chromes_accept():
+    cfg = borrowed_accept_cfg()
+    assert not cfg.needs_chrome_versions()  # nothing to download: the rule does not look at versions
+    assert [r.name for r in cfg.stealth_rules(None)] == [stealth.BORROWED_ACCEPT_RULE]
+    for ua in BORROWED_UAS:
+        for proto in ("HTTP/1.1", "HTTP/2", "HTTP/3"):
+            assert would_cut(cfg, ua, BORROWED_HEADERS, proto) == stealth.BORROWED_ACCEPT_RULE, ua
+        # On plain HTTP too: Chrome writes the same Accept there, and Safari and Firefox still do not.
+        assert would_cut(cfg, ua, BORROWED_HEADERS, https=False) == stealth.BORROWED_ACCEPT_RULE
+        # The same names with the Accept those browsers really send, or with none: never.
+        for accept in NOT_CHROME_ACCEPTS:
+            assert would_cut(cfg, ua, {**BORROWED_HEADERS, "Accept": accept}, "HTTP/2") is None, accept
+        assert would_cut(cfg, ua, {k: v for k, v in BORROWED_HEADERS.items() if k != "Accept"}, "HTTP/2") is None
+        # A signed agent, and a robot that declares itself after a Safari User-Agent (Applebot does).
+        assert would_cut(cfg, ua, {**BORROWED_HEADERS, "Signature-Agent": '"https://chatgpt.com"'}, "HTTP/2") is None
+        assert would_cut(cfg, ua + " (Applebot/0.1; +http://www.apple.com/go/applebot)", BORROWED_HEADERS) is None
+    # Chromium browsers send that Accept, and browsers that are not Safari as Apple writes it are not judged.
+    for ua in CHROMIUM_UAS + OTHER_WEBKIT_UAS:
+        assert would_cut(cfg, ua, BORROWED_HEADERS, "HTTP/2") is None, ua
+    # Safari on iPhone and iPad is judged too ("Mobile/15E148" before Safari).
+    iphone = (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+        "Version/18.1 Mobile/15E148 Safari/604.1"
+    )
+    assert would_cut(cfg, iphone, BORROWED_HEADERS, "HTTP/2") == stealth.BORROWED_ACCEPT_RULE
+    assert would_cut(cfg, iphone, {**BORROWED_HEADERS, "Accept": NOT_CHROME_ACCEPTS[0]}, "HTTP/2") is None
+
+
+@pytest.mark.parametrize("fmt", ["caddy", "nginx", "apache", "cloudflare", "json"])
+def test_borrowed_accept_is_written_for_every_server(fmt):
+    text = generate(borrowed_accept_cfg(fmt), fetch=lambda a, **_: [], chrome=CHROME_VERSIONS)
+    assert "application/signed-exchange" in text
+    assert "Firefox/" in text and "Version/" in text
+    if fmt != "cloudflare":  # Cloudflare takes one expression and no comments: the rule has no name there
+        assert stealth.BORROWED_ACCEPT_RULE in text
+
+
 def node_fixture() -> str:
     cfg = stealth_cfg("json")
     import n_antibot.ai as ai
@@ -653,6 +752,17 @@ def test_server_cuts_the_impostor_and_lets_everyone_else_in(https_server, reques
         assert curl(port, *_chrome(version, value), http2=h2) == cut, value
     for value, version in REAL_CLIENT_HINTS:
         assert curl(port, *_chrome(version, value), http2=h2) == 200, value
+    # Chrome's Accept under the name of Safari or Firefox is cut; with their own Accept, and from Chromium browsers
+    # and in-app browsers, it passes.
+    for ua in BORROWED_UAS:
+        assert curl(port, ua, BORROWED_HEADERS, http2=h2) == cut, ua
+        for accept in NOT_CHROME_ACCEPTS:
+            assert curl(port, ua, {**BORROWED_HEADERS, "Accept": accept}, http2=h2) == 200, accept
+    for ua in OTHER_WEBKIT_UAS:
+        assert curl(port, ua, BORROWED_HEADERS, http2=h2) == 200, ua
+    assert curl(port, REAL_UA, {**REAL_HEADERS, "Accept": stealth.CHROME_ACCEPT}, http2=h2) == 200
+    applebot = BORROWED_UAS[0] + " (Applebot/0.1; +http://www.apple.com/go/applebot)"
+    assert curl(port, applebot, BORROWED_HEADERS, http2=h2) == 200
 
 
 @pytest.mark.parametrize("https_server", SERVERS, indirect=True)

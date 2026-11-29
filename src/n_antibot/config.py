@@ -63,6 +63,7 @@ class Config:
     block_languages: tuple[str, ...] = ()  # primary languages cut for everyone, people included (opt-in)
     client_hints: bool = False  # Sec-Ch-Ua whose GREASE brand does not belong to its Chrome version
     client_hints_window: int = 40  # how many versions behind today's stable are checked
+    borrowed_accept: bool = False  # a Firefox or Safari User-Agent with the Accept only Chromium writes
 
     # ---- derived lists -------------------------------------------------------------------------------------------
     def all_asns(self) -> tuple[str, ...]:
@@ -100,6 +101,7 @@ class Config:
             or self.languages
             or self.block_languages
             or self.client_hints
+            or self.borrowed_accept
         )
 
     def needs_chrome_versions(self) -> bool:
@@ -118,6 +120,8 @@ class Config:
             if not versions:
                 raise ValueError("client_hints needs the Chrome versions")
             rules.append(stealth.client_hints_rule(versions, self.client_hints_window))
+        if self.borrowed_accept:
+            rules.append(stealth.borrowed_accept_rule())
         if self.referers:
             rules.append(stealth.referer_rule(self.referers))
         if self.languages:
@@ -363,12 +367,13 @@ _SCHEMA: dict[str, dict[str, str]] = {
         "block_languages": "block_languages",
         "client_hints": "client_hints",
         "client_hints_window": "client_hints_window",
+        "borrowed_accept": "borrowed_accept",
     },
 }
 _STRINGS = {"format", "caddy_prefix", "caddy_block_path", "caddy_ip_matcher", "nginx_prefix", "nftables_table"}
 _INTS = {"nftables_ports"}
 _INT = {"future_margin", "client_hints_window"}
-_BOOLS = {"ads_cut", "ai_protect", "future_chrome", "client_hints"}
+_BOOLS = {"ads_cut", "ai_protect", "future_chrome", "client_hints", "borrowed_accept"}
 
 
 def from_dict(data: dict[str, Any]) -> Config:
