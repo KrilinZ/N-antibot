@@ -125,7 +125,7 @@ def fetch(crawler: Crawler, *, ttl: float = 24 * 3600, download: Callable[[str],
     path = folder / f"ai-{crawler.key}.json" if folder else None
     if path is not None:
         try:
-            if time.time() - path.stat().st_mtime < ttl:
+            if 0 <= time.time() - path.stat().st_mtime < ttl:
                 return parse({"prefixes": json.loads(path.read_text(encoding="utf-8"))})
         except (OSError, ValueError, ranges.FetchError):
             pass

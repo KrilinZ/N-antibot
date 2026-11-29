@@ -15,6 +15,8 @@ All notable changes to N-antibot. Versions follow [semantic versioning](https://
   Chromium (Edge, Opera, Brave, Samsung Internet, WebView), Chrome and Firefox on iPhone (`CriOS/`, `FxiOS/`) and in-app
   browsers are never judged by it.
 - The safety net now sends the sample Safari and Firefox with the `Accept` they really write, and adds Safari on a Mac.
+- A cached list whose file date is ahead of the clock is downloaded again. With `ttl = 0` it could be taken as fresh on
+  Windows, where the clock is coarser than the file dates.
 
 ## 0.11.0 (2026-11-29)
 

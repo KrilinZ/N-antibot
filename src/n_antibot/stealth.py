@@ -594,7 +594,7 @@ def chrome_versions(*, ttl: float = 24 * 3600, download: Callable[[str], Any] | 
     path = folder / "chrome-versions.json" if folder else None
     if path and download is None:
         try:
-            if time.time() - path.stat().st_mtime < ttl:
+            if 0 <= time.time() - path.stat().st_mtime < ttl:
                 cached = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(cached.get("stable"), int) and isinstance(cached.get("canary"), int):
                     return cached

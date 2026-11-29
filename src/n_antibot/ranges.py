@@ -130,7 +130,7 @@ def fetch_asn_cached(asn: str, *, ttl: float = 24 * 3600) -> list[str]:
         return fetch_asn(asn)
     path = folder / f"{asn.upper()}.json"
     try:
-        if time.time() - path.stat().st_mtime < ttl:
+        if 0 <= time.time() - path.stat().st_mtime < ttl:
             cached = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(cached, list) and cached and all(isinstance(p, str) for p in cached):
                 return cached
