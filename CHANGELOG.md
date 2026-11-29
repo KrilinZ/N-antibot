@@ -2,6 +2,22 @@
 
 All notable changes to N-antibot. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.12.0 (2026-11-29)
+
+- **Chrome's `Accept` under another browser's name (`[stealth] borrowed_accept = true`).** Only Chromium asks for
+  signed exchanges: the `Accept` of its page navigations ends in `application/signed-exchange;v=b3;q=0.7`. Firefox and
+  Safari never implemented them and never send it. A User-Agent of Firefox, or of Safari exactly as Apple writes it,
+  that sends that `Accept` is cut (rule `accept-borrowed-from-chrome`): a program that kept Chrome's headers and
+  changed only the name. Seen in a real shop's log hours after its fake Chromes were cut: 3,705 requests from 1,930
+  addresses in 32 hours as "Safari 16", "Safari 15.6" and "Firefox 135", one page per address; none of those addresses
+  loaded a script or carried a cookie. The real Safari and Firefox of the same log (4,820 requests) never sent it.
+- It needs no Chrome versions (nothing to download) and works over any protocol, also on plain HTTP. Browsers built on
+  Chromium (Edge, Opera, Brave, Samsung Internet, WebView), Chrome and Firefox on iPhone (`CriOS/`, `FxiOS/`) and in-app
+  browsers are never judged by it.
+- The safety net now sends the sample Safari and Firefox with the `Accept` they really write, and adds Safari on a Mac.
+- A cached list whose file date is ahead of the clock is downloaded again. With `ttl = 0` it could be taken as fresh on
+  Windows, where the clock is coarser than the file dates.
+
 ## 0.11.0 (2026-11-29)
 
 - **A `Sec-Ch-Ua` from another version (`[stealth] client_hints = true`).** Since Chrome 105 the made-up ("GREASE")

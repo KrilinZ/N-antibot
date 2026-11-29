@@ -44,12 +44,17 @@ No accounts · no keys · no JavaScript on your site · open source (MIT)
 ---
 
 > [!NOTE]
-> **🆕 New in 0.11.0 (2026-11-29): a `Sec-Ch-Ua` from another version.** Chrome adds a made-up brand to `Sec-Ch-Ua`
-> computed from its version (154 always writes `"Not A(Brand";v="99"`). With `client_hints = true` a "Chrome" that
-> carries another version's brand is cut: a bot that copies a browser's headers and changes the number. It came from a
-> real shop's log: 13,773 page views from 8,885 addresses, none with anything in the cart. Tested with the 14
-> `Sec-Ch-Ua` values of real browsers in the same log (Chrome, Edge, Brave, Samsung, WebView, Opera).
-> [Client hints](docs/en/browser-impostors.md#client-hints) · [All changes](CHANGELOG.md)
+> **🆕 New in 0.12.0 (2026-11-29): Chrome's `Accept` under the name of Safari or Firefox.** Only Chromium asks for
+> signed exchanges: the `Accept` of its pages ends in `application/signed-exchange;v=b3;q=0.7`. Safari and Firefox
+> never send it. With `borrowed_accept = true` a "Safari" or a "Firefox" that carries it is cut: a program that kept
+> Chrome's headers and changed only the name. It came from a real shop's log, hours after its fake Chromes were cut:
+> 3,705 requests from 1,930 addresses in 32 hours, none of which loaded a script or carried a cookie. The real Safari
+> and Firefox of the same log (4,820 requests) never sent it.
+> [The borrowed Accept](docs/en/browser-impostors.md#the-borrowed-accept) · [All changes](CHANGELOG.md)
+>
+> **In 0.11.0: a `Sec-Ch-Ua` from another version.** Chrome adds a made-up brand to `Sec-Ch-Ua` computed from its
+> version (154 always writes `"Not A(Brand";v="99"`). With `client_hints = true` a "Chrome" that carries another
+> version's brand is cut. [Client hints](docs/en/browser-impostors.md#client-hints)
 >
 > **🆕 New in 0.10.0 (2026-11-26): language rules.** A "Chrome" that writes its language the way Firefox does
 > (`en-US,en;q=0.5`) and sends no `Sec-Ch-Ua` is cut by the `chrome-language-not-from-chrome` preset. With `languages`
@@ -303,6 +308,7 @@ always over HTTP/1.1, with the fixed `Accept-Language` `zh-CN,zh;q=0.9,en;q=0.8`
 | A scraping kit's fixed language, without `Sec-Fetch-Mode` | The exact values you list, over any protocol; a real visitor in that language sends `Sec-Fetch-Mode` and gets in | `languages = [...]` |
 | A whole language (your decision) | It also cuts people who browse in that language; search engines and AI crawlers pass | `block_languages = [...]` |
 | A `Sec-Ch-Ua` from another Chrome version | Chrome writes in `Sec-Ch-Ua` a made-up brand computed from its version; a bot that copies the headers and changes the number gets it wrong | `client_hints = true` |
+| Chrome's `Accept` in a Safari or a Firefox | Only Chromium asks for signed exchanges (`application/signed-exchange`) in its `Accept`; Safari and Firefox never send it: a program with Chrome's headers and another name | `borrowed_accept = true` |
 | A Chrome version that does not exist yet | Newer than today's Canary (read every day from Google's official version API) | `future_chrome = true` |
 | Referer spam | Domains you list, also inside a redirect such as `google.com/url?q=http://domain/` | `referers = [...]` |
 | Your own fingerprint | Protocol, HTTPS, headers with an exact value, missing headers, Chrome N versions behind | `[[stealth.fingerprint]]` |
@@ -610,7 +616,7 @@ Or isolated, with [pipx](https://pipx.pypa.io/):
 pipx install git+https://github.com/KrilinZ/N-antibot.git
 ```
 
-To pin a version, append the tag: `...N-antibot.git@v0.11.0`.
+To pin a version, append the tag: `...N-antibot.git@v0.12.0`.
 
 ### 🟦 Caddy setup
 
@@ -760,7 +766,7 @@ n-antibot generate -f json -o n-antibot.json
 
 ```json
 {
-  "generator": "n-antibot 0.11.0",
+  "generator": "n-antibot 0.12.0",
   "generated_on": "2026-11-12",
   "asns": ["AS132203", "AS45090"],
   "ipv4": ["1.12.0.0/14", "1.116.0.0/15", "…"],

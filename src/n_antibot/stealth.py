@@ -2,7 +2,8 @@
 
 Network lists cannot stop a bot that rents residential proxies (one home address per request). What gives it away is
 how it talks: a Chrome that speaks HTTP/1.1 to an HTTPS site, that never sends the Fetch Metadata headers every real
-Chrome sends, that always sends the same Accept-Language, or that claims a version Google has not released.
+Chrome sends, that always sends the same Accept-Language, that claims a version Google has not released, or a "Safari"
+that sends the Accept only Chrome writes.
 
 A fingerprint rule cuts a request only when ALL its conditions hold. Every rule also has fixed guards that cannot be
 turned off: a User-Agent that declares a robot or a known tool (bot, crawl, Google, Bing, GPTBot, ChatGPT...) is
@@ -203,6 +204,24 @@ def client_hints_rule(versions: Mapping[str, int], window: int) -> Rule:
     )
 
 
+# ---- Accept: Chrome's header set under another browser's name ------------------------------------------------------
+# Only Chromium asks for signed exchanges: the Accept of its page navigations ends in
+# "application/signed-exchange;v=b3;q=0.7". Firefox and Safari never implemented them and never send it. A "Safari" or
+# a "Firefox" that sends it is a program that kept Chrome's headers and changed only the name.
+BORROWED_ACCEPT_RULE = "accept-borrowed-from-chrome"
+CHROME_ACCEPT = (
+    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,"
+    "application/signed-exchange;v=b3;q=0.7"
+)
+SIGNED_EXCHANGE = "application/signed-exchange"
+# Firefox on Gecko ("Gecko/20100101 Firefox/135.0") or Safari exactly as Apple writes it ("Version/16.0
+# Safari/605.1.15", with "Mobile/15E148" before Safari on iPhone and iPad). A User-Agent with Chrome/, CriOS/, FxiOS/,
+# an app's name or a robot's note does not match: Chromium browsers and in-app browsers are never judged by this rule.
+FIREFOX_OR_SAFARI_UA = (
+    r"^Mozilla/5\.0 \([^)]*\) (Gecko/[0-9.]+ Firefox/[0-9]"
+    r"|AppleWebKit/[0-9.]+ \(KHTML, like Gecko\) Version/[0-9.]+ (Mobile/[0-9A-Za-z]+ )?Safari/[0-9.]+$)"
+)
+
 # Ready-made rules. All opt-in: list them under [stealth] presets.
 FINGERPRINT_PRESETS: dict[str, Fingerprint] = {
     f.name: f
@@ -278,6 +297,8 @@ _CHROME_HEADERS = (
     ("Upgrade-Insecure-Requests", "1"),
 )
 _WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/CURRENT.0.0.0"
+# The Accept of a page navigation in Safari and Firefox: no signed exchanges, which only Chromium asks for.
+_PLAIN_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 REAL_BROWSERS: tuple[Request, ...] = (
     Request("Chrome on Windows (HTTP/2)", f"{_WIN} Safari/537.36", headers=_CHROME_HEADERS),
     Request("Chrome on Windows (HTTP/3)", f"{_WIN} Safari/537.36", "HTTP/3", headers=_CHROME_HEADERS),
@@ -320,12 +341,18 @@ REAL_BROWSERS: tuple[Request, ...] = (
         "Safari on an iPhone",
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
         "Version/18.1 Mobile/15E148 Safari/604.1",
-        headers=(("Accept-Language", "es-ES,es;q=0.9"), ("Sec-Fetch-Mode", "navigate")),
+        headers=(("Accept", _PLAIN_ACCEPT), ("Accept-Language", "es-ES,es;q=0.9"), ("Sec-Fetch-Mode", "navigate")),
+    ),
+    Request(
+        "Safari on a Mac",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 "
+        "Safari/605.1.15",
+        headers=(("Accept", _PLAIN_ACCEPT), ("Accept-Language", "es-ES,es;q=0.9"), ("Sec-Fetch-Mode", "navigate")),
     ),
     Request(
         "Firefox on Linux",
         "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0",
-        headers=(("Accept-Language", "en-US,en;q=0.5"), ("Sec-Fetch-Mode", "navigate")),
+        headers=(("Accept", _PLAIN_ACCEPT), ("Accept-Language", "en-US,en;q=0.5"), ("Sec-Fetch-Mode", "navigate")),
     ),
 )
 
@@ -567,7 +594,7 @@ def chrome_versions(*, ttl: float = 24 * 3600, download: Callable[[str], Any] | 
     path = folder / "chrome-versions.json" if folder else None
     if path and download is None:
         try:
-            if time.time() - path.stat().st_mtime < ttl:
+            if 0 <= time.time() - path.stat().st_mtime < ttl:
                 cached = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(cached.get("stable"), int) and isinstance(cached.get("canary"), int):
                     return cached
@@ -666,6 +693,11 @@ def future_rule(versions: Mapping[str, int], margin: int) -> Rule:
 
 def referer_rule(domains: tuple[str, ...]) -> Rule:
     return Rule("referer-spam", referer_regex=referer_regex(domains), referer_domains=domains)
+
+
+def borrowed_accept_rule() -> Rule:
+    """A User-Agent of Firefox or Safari with the Accept that only Chromium writes (it asks for signed exchanges)."""
+    return Rule(BORROWED_ACCEPT_RULE, FIREFOX_OR_SAFARI_UA, matching=(("Accept", SIGNED_EXCHANGE, CHROME_ACCEPT),))
 
 
 def matches(
